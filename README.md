@@ -6,7 +6,8 @@ It implements the reverse-engineered **Yamaha DTA Controller** binary serial pro
 
 ## Features
 - **Full Two-Way Light Control (`light`):** Turn the lamp ON/OFF and adjust all 5 native brightness levels (`1–5`). Physical button presses on the speaker immediately update Home Assistant state and brightness.
-- **Audio Power Control (`switch`):** Two-way ON / Standby control of the speaker audio amplifier.
+- **Audio Power Control (`switch` -> `audio_power`):** Two-way ON / Standby control of the speaker audio amplifier.
+- **Bluetooth Disconnect Switch (`switch` -> `bluetooth_connection`):** Cleanly disconnects the ESP32 from the speaker and pauses auto-reconnect so you can pair/stream Bluetooth audio from your phone or another device. Turning it back ON immediately reconnects and resyncs full state.
 - **Volume Control (`number`):** Two-way volume control (`0–60`), including real-time updates when pressing physical volume buttons on the speaker.
 - **Battery & Charging Telemetry (`sensor` / `binary_sensor`):** Real-time battery level (`0–100%` in 10% steps) and AC charger / charging status pushed directly by the LSX-70.
 - **Bluetooth Connection Sensor (`binary_sensor`):** Live SPP link state.
@@ -39,12 +40,15 @@ yamaha_lsx:
 light:
   - platform: yamaha_lsx
     yamaha_lsx_id: yamaha_hub
-    name: "Yamaha LSX-70 Light"
+    name: "Light"
 
 switch:
   - platform: yamaha_lsx
     yamaha_lsx_id: yamaha_hub
-    name: "Audio Power"
+    audio_power:
+      name: "Audio Power"
+    bluetooth_connection:
+      name: "Bluetooth Connection"
 
 number:
   - platform: yamaha_lsx

@@ -75,6 +75,16 @@ class YamahaLSXPowerSwitch : public switch_::Switch {
   void write_state(bool state) override;
   YamahaLSXHub *parent_{nullptr};
 };
+
+class YamahaLSXConnectionSwitch : public switch_::Switch {
+ public:
+  void set_parent(YamahaLSXHub *parent) { this->parent_ = parent; }
+  bool get_initial_enabled_state() { return this->get_initial_state_with_restore_mode().value_or(true); }
+
+ protected:
+  void write_state(bool state) override;
+  YamahaLSXHub *parent_{nullptr};
+};
 #endif
 
 #ifdef USE_NUMBER
@@ -104,6 +114,7 @@ class YamahaLSXHub : public Component {
 #endif
 #ifdef USE_SWITCH
   void set_power_switch(YamahaLSXPowerSwitch *sw) { this->power_switch_ = sw; }
+  void set_bt_connection_switch(YamahaLSXConnectionSwitch *sw) { this->bt_connection_switch_ = sw; }
 #endif
 #ifdef USE_NUMBER
   void set_volume_number(YamahaLSXVolumeNumber *num) { this->volume_number_ = num; }
@@ -119,14 +130,17 @@ class YamahaLSXHub : public Component {
   void set_time(time::RealTimeClock *time_comp) { this->time_ = time_comp; }
 #endif
 
-  // Public control / diagnostic helpers
+  // Public control and status helpers
   bool is_connected() const { return this->connected_; }
+  bool is_bt_enabled() const { return this->bt_enabled_; }
   bool is_updating_light_from_device() const { return this->updating_light_from_device_; }
   uint8_t get_light_min() const { return this->light_min_; }
   uint8_t get_light_max() const { return this->light_max_; }
   uint8_t get_volume_max() const { return this->volume_max_; }
 
   void connect();
+  void disconnect();
+  void set_bt_enabled(bool enabled);
   void send_light_command(bool is_on, uint8_t level);
   bool send_audio_power(bool on);
   void send_volume(uint8_t volume);
@@ -167,6 +181,7 @@ class YamahaLSXHub : public Component {
   std::vector<uint8_t> rx_buffer_;
   std::deque<std::vector<uint8_t>> tx_queue_;
   bool bt_initialized_{false};
+  bool bt_enabled_{true};
   bool handshake_done_{false};
   bool quick_reconnect_{false};
   bool clock_sync_requested_{false};
@@ -193,6 +208,7 @@ class YamahaLSXHub : public Component {
 #endif
 #ifdef USE_SWITCH
   YamahaLSXPowerSwitch *power_switch_{nullptr};
+  YamahaLSXConnectionSwitch *bt_connection_switch_{nullptr};
 #endif
 #ifdef USE_NUMBER
   YamahaLSXVolumeNumber *volume_number_{nullptr};

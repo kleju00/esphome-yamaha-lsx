@@ -58,14 +58,17 @@ yamaha_lsx:
 light:
   - platform: yamaha_lsx
     yamaha_lsx_id: yamaha_hub
-    name: "Yamaha LSX-70 Light"
+    name: "Light"
     id: yamaha_light
 
-# Optional: Audio Power (ON / Standby, two-way)
+# Switches: Audio Power (ON/Standby) and Bluetooth Connection (disconnect to stream audio from a phone)
 switch:
   - platform: yamaha_lsx
     yamaha_lsx_id: yamaha_hub
-    name: "Audio Power"
+    audio_power:
+      name: "Audio Power"
+    bluetooth_connection:
+      name: "Bluetooth Connection"
 
 # Optional: Speaker Volume (0-60, two-way)
 number:
@@ -92,7 +95,7 @@ binary_sensor:
 # Optional: Force full status resync on demand
 button:
   - platform: template
-    name: "Refresh LSX State"
+    name: "Refresh State"
     icon: "mdi:sync"
     entity_category: diagnostic
     on_press:
