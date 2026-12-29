@@ -97,6 +97,7 @@ class YamahaLSXHub : public Component {
 
   void set_mac_address(const std::array<uint8_t, 6> &mac);
   void set_spp_channel(uint8_t channel) { this->spp_channel_ = channel; }
+  void set_keep_bt_alive(bool keep) { this->keep_bt_alive_ = keep; }
 
 #ifdef USE_LIGHT
   void set_light_output(YamahaLSXLight *light_output) { this->light_output_ = light_output; }
@@ -109,10 +110,10 @@ class YamahaLSXHub : public Component {
 #endif
 #ifdef USE_BINARY_SENSOR
   void set_connected_binary_sensor(binary_sensor::BinarySensor *bs) { this->connected_binary_sensor_ = bs; }
+  void set_charging_binary_sensor(binary_sensor::BinarySensor *bs) { this->charging_binary_sensor_ = bs; }
 #endif
 #ifdef USE_SENSOR
-  void set_status_2002_b1_sensor(sensor::Sensor *s) { this->status_2002_b1_sensor_ = s; }
-  void set_status_2002_b2_sensor(sensor::Sensor *s) { this->status_2002_b2_sensor_ = s; }
+  void set_battery_level_sensor(sensor::Sensor *s) { this->battery_level_sensor_ = s; }
 #endif
 #ifdef USE_TIME
   void set_time(time::RealTimeClock *time_comp) { this->time_ = time_comp; }
@@ -127,7 +128,7 @@ class YamahaLSXHub : public Component {
 
   void connect();
   void send_light_command(bool is_on, uint8_t level);
-  void send_audio_power(bool on);
+  bool send_audio_power(bool on);
   void send_volume(uint8_t volume);
   void sync_clock();
   void request_resync();
@@ -148,6 +149,7 @@ class YamahaLSXHub : public Component {
 
   uint8_t peer_bd_addr_[6]{0, 0, 0, 0, 0, 0};
   uint8_t spp_channel_{1};
+  bool keep_bt_alive_{true};
 
   // Protected by state_mutex_ (shared with Bluedroid BTC callback task)
   std::mutex state_mutex_;
@@ -179,6 +181,8 @@ class YamahaLSXHub : public Component {
   bool has_light_power_{false};
   uint8_t device_light_level_{1};
   bool has_light_level_{false};
+  bool device_audio_on_{true};
+  bool has_audio_power_{false};
   uint8_t light_min_{1};
   uint8_t light_max_{5};
   uint8_t volume_max_{60};
@@ -195,10 +199,10 @@ class YamahaLSXHub : public Component {
 #endif
 #ifdef USE_BINARY_SENSOR
   binary_sensor::BinarySensor *connected_binary_sensor_{nullptr};
+  binary_sensor::BinarySensor *charging_binary_sensor_{nullptr};
 #endif
 #ifdef USE_SENSOR
-  sensor::Sensor *status_2002_b1_sensor_{nullptr};
-  sensor::Sensor *status_2002_b2_sensor_{nullptr};
+  sensor::Sensor *battery_level_sensor_{nullptr};
 #endif
 #ifdef USE_TIME
   time::RealTimeClock *time_{nullptr};

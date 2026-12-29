@@ -1,6 +1,5 @@
-# Example configuration for Yamaha LSX-70 Light Bridge
-# Place this file in your ESPHome project directory.
-# You will also need the 'partitions_custom.csv' file in the same folder.
+# Example configuration for Yamaha LSX-70 Two-Way Bridge (ESPHome)
+# Place this file in your ESPHome project directory along with 'partitions_custom.csv'.
 
 esphome:
   name: yamaha-lsx-bridge
@@ -10,43 +9,91 @@ esp32:
   board: esp32dev
   framework:
     type: esp-idf
-    # Bluetooth Classic requires specific SDK settings in ESP-IDF
+    advanced:
+      flash_chip: generic
+    # Bluetooth Classic (SPP) requires specific SDK settings in ESP-IDF
     sdkconfig_options:
       CONFIG_BT_ENABLED: "y"
       CONFIG_BT_CLASSIC_ENABLED: "y"
       CONFIG_BT_SPP_ENABLED: "y"
-      CONFIG_BT_SSP_ENABLED: "y" 
+      CONFIG_BT_SSP_ENABLED: "y"
       CONFIG_BTDM_CTRL_MODE_BLE_ONLY: "n"
       CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY: "n"
       CONFIG_BTDM_CTRL_MODE_BTDM: "y"
       CONFIG_ESP_COEX_SW_COEXIST_ENABLE: "y"
-  
+
   # Bluetooth Classic stack is large, so a custom partition table is required
   partitions: partitions_custom.csv
 
-# Fetch the component from GitHub repository
+# Fetch the component directly from GitHub
 external_components:
   - source: github://kleju00/esphome-yamaha-lsx
 
-# Enable logging
 logger:
   level: INFO
 
-# Basic networking (replace with your settings or use secrets)
 wifi:
-  ssid: "Your_WiFi_SSID"
-  password: "Your_WiFi_Password"
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: true
 
-# Required for Home Assistant integration
 api:
 
 ota:
   - platform: esphome
 
-# The actual light configuration
+# Optional: enables automatic speaker clock sync (20 01) on connect
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# Yamaha LSX-70 Bluetooth Classic (SPP) Hub
+yamaha_lsx:
+  id: yamaha_hub
+  mac_address: "00:00:00:00:00:00"  # Replace with your speaker's BT MAC address
+  time_id: ha_time                   # Optional: auto-sync speaker clock
+  keep_bt_alive: true                # Prevents turning off both light & audio simultaneously (which shuts down BT)
+
+# Light (two-way sync: power + 5 brightness levels)
 light:
   - platform: yamaha_lsx
+    yamaha_lsx_id: yamaha_hub
     name: "Yamaha LSX-70 Light"
     id: yamaha_light
-    # Replace with the MAC address of your speaker
-    mac_address: "00:00:00:00:00:00"
+
+# Optional: Audio Power (ON / Standby, two-way)
+switch:
+  - platform: yamaha_lsx
+    yamaha_lsx_id: yamaha_hub
+    name: "Audio Power"
+
+# Optional: Speaker Volume (0-60, two-way)
+number:
+  - platform: yamaha_lsx
+    yamaha_lsx_id: yamaha_hub
+    name: "Volume"
+
+# Optional: Battery Level (0-100%, pushed in real time by speaker)
+sensor:
+  - platform: yamaha_lsx
+    yamaha_lsx_id: yamaha_hub
+    battery_level:
+      name: "Battery"
+
+# Optional: Bluetooth SPP connection & Charger/AC status
+binary_sensor:
+  - platform: yamaha_lsx
+    yamaha_lsx_id: yamaha_hub
+    connected:
+      name: "Bluetooth Connected"
+    charging:
+      name: "Charging"
+
+# Optional: Force full status resync on demand
+button:
+  - platform: template
+    name: "Refresh LSX State"
+    icon: "mdi:sync"
+    entity_category: diagnostic
+    on_press:
+      - lambda: 'id(yamaha_hub).request_resync();'

@@ -60,10 +60,12 @@ void YamahaLSXLight::write_state(light::LightState *state) {
 
 #ifdef USE_SWITCH
 void YamahaLSXPowerSwitch::write_state(bool state) {
-  if (this->parent_ != nullptr) {
-    this->parent_->send_audio_power(state);
+  if (this->parent_ == nullptr) return;
+  if (this->parent_->send_audio_power(state)) {
+    this->publish_state(state);
+  } else {
+    this->publish_state(!state);
   }
-  this->publish_state(state);
 }
 #endif
 
@@ -281,6 +283,7 @@ void YamahaLSXHub::loop() {
       this->clock_synced_ok_ = false;
       this->has_light_power_ = false;
       this->has_light_level_ = false;
+      this->has_audio_power_ = false;
     } else {
       if (open_failed) {
         ESP_LOGW(TAG, "Połączenie SPP nieudane — ponowię za 10 s");
@@ -293,6 +296,7 @@ void YamahaLSXHub::loop() {
       this->clock_sync_requested_ = false;
       this->clock_synced_ok_ = false;
       this->cancel_timeout("send_dimmer");
+      this->cancel_timeout("send_light_off");
       this->cancel_timeout("retry_off");
       this->cancel_timeout("sync_clock");
       this->last_reconnect_try_ms_ = now;
@@ -381,9 +385,9 @@ void YamahaLSXHub::flush_tx_queue_() {
 
   bool is_ack = (frame.size() >= 5 && frame[3] == 0x00 && frame[4] == 0x00);
   if (is_ack) {
-    ESP_LOGD(TAG, "TX ACK: %s", format_hex(frame.data(), frame.size()).c_str());
+    ESP_LOGV(TAG, "TX ACK: %s", format_hex(frame.data(), frame.size()).c_str());
   } else {
-    ESP_LOGI(TAG, "TX: %s", format_hex(frame.data(), frame.size()).c_str());
+    ESP_LOGD(TAG, "TX: %s", format_hex(frame.data(), frame.size()).c_str());
   }
 
   esp_err_t ret = esp_spp_write(h, (int) frame.size(), frame.data());
@@ -455,9 +459,9 @@ void YamahaLSXHub::parse_rx_buffer_() {
     size_t param_len = (size_t) plen - 2;
 
     if (group == 0x00 && cmd == 0x00) {
-      ESP_LOGD(TAG, "RX ACK: %s", format_hex(this->rx_buffer_.data(), frame_len).c_str());
+      ESP_LOGV(TAG, "RX ACK: %s", format_hex(this->rx_buffer_.data(), frame_len).c_str());
     } else {
-      ESP_LOGI(TAG, "RX: %s", format_hex(this->rx_buffer_.data(), frame_len).c_str());
+      ESP_LOGD(TAG, "RX: %s", format_hex(this->rx_buffer_.data(), frame_len).c_str());
     }
 
     // Copy params before erasing buffer
@@ -540,6 +544,8 @@ void YamahaLSXHub::handle_frame_(uint8_t group, uint8_t cmd, const uint8_t *para
     if (cmd == 0x01 && param_len >= 1) {
       // Confirmed on LSX-70: 0x02 = Audio ON, 0x01 = Standby/OFF
       bool audio_on = (params[0] == 0x02);
+      this->device_audio_on_ = audio_on;
+      this->has_audio_power_ = true;
       ESP_LOGI(TAG, "Zasilanie audio: %s (raw=0x%02X)", audio_on ? "ON" : "STANDBY", params[0]);
 #ifdef USE_SWITCH
       if (this->power_switch_ != nullptr) {
@@ -549,7 +555,7 @@ void YamahaLSXHub::handle_frame_(uint8_t group, uint8_t cmd, const uint8_t *para
     } else if (cmd == 0x02 && param_len >= 2) {
       if (params[1] > 0) {
         this->volume_max_ = params[1];
-        ESP_LOGI(TAG, "Zakres głośności: %u..%u", params[0], this->volume_max_);
+        ESP_LOGD(TAG, "Zakres głośności: %u..%u", params[0], this->volume_max_);
       }
     } else if (cmd == 0x03 && param_len >= 1) {
       uint8_t vol = params[0];
@@ -560,37 +566,39 @@ void YamahaLSXHub::handle_frame_(uint8_t group, uint8_t cmd, const uint8_t *para
       }
 #endif
     } else {
-      ESP_LOGI(TAG, "Audio/Info 01 %02X: %s", cmd, format_hex(params, param_len).c_str());
+      ESP_LOGD(TAG, "Audio/Info 01 %02X: %s", cmd, format_hex(params, param_len).c_str());
     }
     return;
   }
 
-  // 7. System / Clock / Mystery 20 02 group (0x20)
+  // 7. System / Battery & Charging group (0x20)
   if (group == 0x20) {
     if (cmd == 0x02 && param_len >= 2) {
-      ESP_LOGI(TAG, "Ramka 20 02: B1=%u (0x%02X), B2=%u (0x%02X)", params[0], params[0], params[1], params[1]);
+      // Confirmed on LSX-70: byte0 = battery level 0..10 (0..100%), byte1 = charger/AC (0=battery, 1=charging)
+      int level_steps = params[0] > 10 ? 10 : (int) params[0];
+      int battery_pct = level_steps * 10;
+      bool charging = (params[1] != 0x00);
+      ESP_LOGI(TAG, "Bateria: %d%% (raw=%u), Ładowanie: %s (raw=0x%02X)",
+               battery_pct, params[0], charging ? "TAK" : "NIE", params[1]);
 #ifdef USE_SENSOR
-      if (this->status_2002_b1_sensor_ != nullptr) {
-        this->status_2002_b1_sensor_->publish_state((float) params[0]);
+      if (this->battery_level_sensor_ != nullptr) {
+        this->battery_level_sensor_->publish_state((float) battery_pct);
       }
-      if (this->status_2002_b2_sensor_ != nullptr) {
-        this->status_2002_b2_sensor_->publish_state((float) params[1]);
+#endif
+#ifdef USE_BINARY_SENSOR
+      if (this->charging_binary_sensor_ != nullptr) {
+        this->charging_binary_sensor_->publish_state(charging);
       }
 #endif
     } else {
-      ESP_LOGI(TAG, "System 20 %02X: %s", cmd, format_hex(params, param_len).c_str());
+      ESP_LOGD(TAG, "System 20 %02X: %s", cmd, format_hex(params, param_len).c_str());
     }
     return;
   }
 
-  // 8. Other groups (10=device info, 24=notifications -> INFO; 22=timers -> DEBUG)
-  if (group == 0x22) {
-    ESP_LOGD(TAG, "Timer 22 %02X (%u B): %s", cmd, (unsigned) param_len,
-             format_hex(params, param_len).c_str());
-  } else {
-    ESP_LOGI(TAG, "Inna ramka %02X %02X (%u B): %s", group, cmd, (unsigned) param_len,
-             format_hex(params, param_len).c_str());
-  }
+  // 8. Other groups (10=device info, 22=timers, 24=notifications)
+  ESP_LOGD(TAG, "Inna ramka %02X %02X (%u B): %s", group, cmd, (unsigned) param_len,
+           format_hex(params, param_len).c_str());
 }
 
 void YamahaLSXHub::publish_light_state_() {
@@ -622,6 +630,7 @@ void YamahaLSXHub::publish_light_state_() {
 
 void YamahaLSXHub::send_light_command(bool is_on, uint8_t level) {
   this->cancel_timeout("send_dimmer");
+  this->cancel_timeout("send_light_off");
   this->cancel_timeout("retry_off");
 
   if (!this->is_connected()) {
@@ -631,18 +640,30 @@ void YamahaLSXHub::send_light_command(bool is_on, uint8_t level) {
   }
 
   if (!is_on) {
-    ESP_LOGI(TAG, "Komenda TX: Światło OFF");
-    uint8_t p[3] = {0x23, 0x01, 0x00};
-    this->send_frame_(p, sizeof(p));
+    auto send_off_now = [this]() {
+      if (!this->is_connected()) return;
+      ESP_LOGI(TAG, "Komenda TX: Światło OFF");
+      uint8_t p[3] = {0x23, 0x01, 0x00};
+      this->send_frame_(p, sizeof(p));
 
-    // Inteligentna jednorazowa ponowka tylko jesli glosnik nie potwierdzi OFF
-    this->set_timeout("retry_off", 1200, [this]() {
-      if (this->is_connected() && this->device_light_on_) {
-        ESP_LOGW(TAG, "Brak potwierdzenia OFF — ponawiam raz");
-        uint8_t retry_p[3] = {0x23, 0x01, 0x00};
-        this->send_frame_(retry_p, sizeof(retry_p));
-      }
-    });
+      // Inteligentna jednorazowa ponowka tylko jesli glosnik nie potwierdzi OFF
+      this->set_timeout("retry_off", 1200, [this]() {
+        if (this->is_connected() && this->device_light_on_) {
+          ESP_LOGW(TAG, "Brak potwierdzenia OFF — ponawiam raz");
+          uint8_t retry_p[3] = {0x23, 0x01, 0x00};
+          this->send_frame_(retry_p, sizeof(retry_p));
+        }
+      });
+    };
+
+    if (this->keep_bt_alive_ && this->has_audio_power_ && !this->device_audio_on_) {
+      ESP_LOGI(TAG, "keep_bt_alive: budzę audio przed wyłączeniem światła, aby zachować BT");
+      uint8_t p_wake[3] = {0x01, 0x01, 0x02};
+      this->send_frame_(p_wake, sizeof(p_wake));
+      this->set_timeout("send_light_off", 250, send_off_now);
+    } else {
+      send_off_now();
+    }
   } else {
     if (level < this->light_min_) level = this->light_min_;
     if (level > this->light_max_) level = this->light_max_;
@@ -652,12 +673,14 @@ void YamahaLSXHub::send_light_command(bool is_on, uint8_t level) {
       uint8_t p_on[3] = {0x23, 0x01, 0x01};
       this->send_frame_(p_on, sizeof(p_on));
 
-      this->set_timeout("send_dimmer", 150, [this, level]() {
-        if (this->is_connected()) {
-          uint8_t p_dim[3] = {0x23, 0x04, level};
-          this->send_frame_(p_dim, sizeof(p_dim));
-        }
-      });
+      if (!this->has_light_level_ || level != this->device_light_level_) {
+        this->set_timeout("send_dimmer", 150, [this, level]() {
+          if (this->is_connected()) {
+            uint8_t p_dim[3] = {0x23, 0x04, level};
+            this->send_frame_(p_dim, sizeof(p_dim));
+          }
+        });
+      }
     } else {
       ESP_LOGI(TAG, "Komenda TX: Jasność %u/%u", level, this->light_max_);
       uint8_t p_dim[3] = {0x23, 0x04, level};
@@ -666,15 +689,20 @@ void YamahaLSXHub::send_light_command(bool is_on, uint8_t level) {
   }
 }
 
-void YamahaLSXHub::send_audio_power(bool on) {
+bool YamahaLSXHub::send_audio_power(bool on) {
   if (!this->is_connected()) {
     ESP_LOGW(TAG, "Brak połączenia SPP — nie można zmienić zasilania audio");
-    return;
+    return false;
+  }
+  if (!on && this->keep_bt_alive_ && this->has_light_power_ && !this->device_light_on_) {
+    ESP_LOGW(TAG, "keep_bt_alive: blokuję wyłączenie audio przy wyłączonym świetle, aby nie uśpić BT");
+    return false;
   }
   // Confirmed on LSX-70: 0x02 = Audio ON, 0x01 = Standby/OFF
   uint8_t p[3] = {0x01, 0x01, on ? (uint8_t) 0x02 : (uint8_t) 0x01};
   ESP_LOGI(TAG, "Komenda TX: Audio %s", on ? "ON" : "STANDBY");
   this->send_frame_(p, sizeof(p));
+  return true;
 }
 
 void YamahaLSXHub::send_volume(uint8_t volume) {
@@ -745,7 +773,9 @@ void YamahaLSXHub::dump_config() {
                 this->peer_bd_addr_[0], this->peer_bd_addr_[1], this->peer_bd_addr_[2],
                 this->peer_bd_addr_[3], this->peer_bd_addr_[4], this->peer_bd_addr_[5],
                 this->spp_channel_);
-  ESP_LOGCONFIG(TAG, "  Status SPP: %s", this->is_connected() ? "POŁĄCZONY" : "ROZŁĄCZONY");
+  ESP_LOGCONFIG(TAG, "  Status SPP: %s, keep_bt_alive: %s",
+                this->is_connected() ? "POŁĄCZONY" : "ROZŁĄCZONY",
+                this->keep_bt_alive_ ? "TAK" : "NIE");
 }
 
 }  // namespace yamaha_lsx
