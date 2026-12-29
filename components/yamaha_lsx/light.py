@@ -1,25 +1,28 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import light, esp32
-from esphome.const import CONF_OUTPUT_ID
+from esphome.components import light
+from esphome.const import CONF_DEFAULT_TRANSITION_LENGTH, CONF_OUTPUT_ID
 
-CONF_MAC_ADDRESS = "mac_address"
+from . import CONF_YAMAHA_LSX_ID, YamahaLSXHub, yamaha_lsx_ns
 
-yamaha_lsx_ns = cg.esphome_ns.namespace('yamaha_lsx')
-YamahaLSX = yamaha_lsx_ns.class_('YamahaLSX', cg.Component, light.LightOutput)
+DEPENDENCIES = ["yamaha_lsx"]
 
-CONFIG_SCHEMA = light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend({
-    cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(YamahaLSX),
-    cv.Required(CONF_MAC_ADDRESS): cv.mac_address,
-}).extend(cv.COMPONENT_SCHEMA)
+YamahaLSXLight = yamaha_lsx_ns.class_("YamahaLSXLight", light.LightOutput)
+
+CONFIG_SCHEMA = light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+    {
+        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(YamahaLSXLight),
+        cv.GenerateID(CONF_YAMAHA_LSX_ID): cv.use_id(YamahaLSXHub),
+        cv.Optional(
+            CONF_DEFAULT_TRANSITION_LENGTH, default="0s"
+        ): cv.positive_time_period_milliseconds,
+    }
+)
+
 
 async def to_code(config):
-    esp32.include_builtin_idf_component("bt")
-
+    parent = await cg.get_variable(config[CONF_YAMAHA_LSX_ID])
     var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-
-    await cg.register_component(var, config)
+    cg.add(var.set_parent(parent))
+    cg.add(parent.set_light_output(var))
     await light.register_light(var, config)
-
-    mac = config[CONF_MAC_ADDRESS].parts
-    cg.add(var.set_mac_address([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]]))
