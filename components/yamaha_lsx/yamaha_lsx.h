@@ -54,6 +54,7 @@ class YamahaLSXLight : public light::LightOutput {
   void setup_state(light::LightState *state) override { this->light_state_ = state; }
   void write_state(light::LightState *state) override;
   light::LightState *get_light_state() const { return this->light_state_; }
+  void reset_tx_dedup() { this->has_last_tx_ = false; }
 
  protected:
   YamahaLSXHub *parent_{nullptr};
@@ -165,6 +166,7 @@ class YamahaLSXHub : public Component {
   std::deque<std::vector<uint8_t>> tx_queue_;
   bool bt_initialized_{false};
   bool handshake_done_{false};
+  bool quick_reconnect_{false};
   bool clock_sync_requested_{false};
   bool clock_synced_ok_{false};
   uint32_t last_bt_init_try_ms_{0};
